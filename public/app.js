@@ -65,23 +65,87 @@
   }
   const tendencia = (fila) => fila ? `<span class="trend" style="color:${esc(fila.color)}">${esc(fila.tendencia)}</span>` : "";
 
+  /* ---------- marcador: solo presentación, las cifras son las de Power BI ---------- */
+  const animar = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let premio = null, tPremio = [];
+  // Lee un texto ya formateado por Power BI ("58,0%", "-12,50 €", "11.900 €") para compararlo con un objetivo.
+  const leerTexto = (t) => { const n = parseFloat(String(t ?? "").replace(/[^\d,.\-]/g, "").replace(/\./g, "").replace(",", ".")); return Number.isNaN(n) ? NaN : n; };
+  const contador = (v, f) => (vacio(v) ? F[f](v) : `<span class="cu" data-to="${v}" data-f="${f}">${animar ? F[f](0) : F[f](v)}</span>`);
+  function anillo(o, i) {
+    const C = 2 * Math.PI * 34, fr = Math.max(0, Math.min(1, o.fr || 0));
+    return `<div class="ring${o.ok ? " ok" : ""}"><svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="34" fill="none" stroke="var(--chip)" stroke-width="8"/>`
+      + `<circle class="arc" cx="42" cy="42" r="34" fill="none" stroke="${o.ok ? "var(--s1)" : "var(--s2)"}" stroke-width="8" stroke-linecap="round" transform="rotate(-90 42 42)" stroke-dasharray="${C}" stroke-dashoffset="${animar ? C : C * (1 - fr)}" data-off="${C * (1 - fr)}"/>`
+      + (o.ok ? `<path class="pop" style="--d:${1.2 + i * 0.15}s" d="M30 43l8 8 16-17" fill="none" stroke="var(--s1)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>` : "")
+      + `</svg><div class="rv">${o.v}</div><div class="rn">${esc(o.n)}<br>${esc(o.o)}</div><span class="ref ${o.ok ? "logro" : ""} pop" style="--d:${1.3 + i * 0.15}s">${o.ok ? "¡Logrado!" : "Aún no"}</span></div>`;
+  }
+  function arrancar() {
+    tPremio.forEach(clearTimeout); tPremio = [];
+    const toast = document.getElementById("toast"); if (toast) toast.classList.remove("show");
+    body.classList.remove("go"); void body.offsetWidth;
+    const fin = () => {
+      body.classList.add("go");
+      body.querySelectorAll("[data-w]").forEach((el) => (el.style.width = el.dataset.w + "%"));
+      body.querySelectorAll(".arc").forEach((el) => (el.style.strokeDashoffset = el.dataset.off));
+      body.querySelectorAll(".cu").forEach((el) => {
+        const to = +el.dataset.to, f = F[el.dataset.f];
+        if (!animar) { el.textContent = f(to); return; }
+        const t0 = performance.now();
+        const paso = (t) => { const k = Math.min(1, (t - t0) / 1300); el.textContent = f(k < 1 ? to * (1 - Math.pow(1 - k, 3)) : to); if (k < 1) requestAnimationFrame(paso); };
+        requestAnimationFrame(paso);
+      });
+    };
+    requestAnimationFrame(fin);
+    if (premio && toast) {
+      tPremio.push(setTimeout(() => { toast.innerHTML = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 3h14v5a7 7 0 0 1-14 0zM7 5H3v2a4 4 0 0 0 4 4M21 5h4v2a4 4 0 0 1-4 4M11 17h6v4h-6zM8 23h12v2H8z" fill="var(--s2)"/></svg><span>${premio}</span>`; toast.classList.add("show"); confeti(); }, animar ? 1500 : 0));
+      tPremio.push(setTimeout(() => toast.classList.remove("show"), 6000));
+    }
+  }
+  function confeti() {
+    const cv = document.getElementById("confeti"); if (!cv || !animar) return;
+    cv.width = innerWidth; cv.height = innerHeight; const g = cv.getContext("2d"), tmp = document.createElement("i");
+    const cols = ["--s1", "--s2", "--s3", "--s4"].map((c) => { tmp.style.color = `var(${c})`; document.body.appendChild(tmp); const v = getComputedStyle(tmp).color; tmp.remove(); return v; });
+    let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    const ps = Array.from({ length: 90 }, () => ({ x: cv.width * rnd(), y: -20 - 200 * rnd(), vy: 2 + 3 * rnd(), vx: -1 + 2 * rnd(), a: 6.28 * rnd(), w: 5 + 5 * rnd(), c: cols[Math.floor(rnd() * 4)] }));
+    const t0 = performance.now();
+    const fr = (t) => { g.clearRect(0, 0, cv.width, cv.height); ps.forEach((p) => { p.y += p.vy; p.x += p.vx; p.a += 0.1; g.save(); g.translate(p.x, p.y); g.rotate(p.a); g.fillStyle = p.c; g.fillRect(-p.w / 2, -p.w / 4, p.w, p.w / 2); g.restore(); }); if (t - t0 < 2600) requestAnimationFrame(fr); else g.clearRect(0, 0, cv.width, cv.height); };
+    requestAnimationFrame(fr);
+  }
+
   /* ---------- pantallas: una por hoja de Power BI ---------- */
   const PANT = {
     sem: { t: "Repaso semanal TIMÓN", per: "semana", f: (s) => {
-      const ind = (o) => s.indicadores.find((r) => r.orden === o);
+      // Busca el indicador por nombre (por si cambia el orden en Power BI) y si no, por orden.
+      const ind = (o, nombre) => s.indicadores.find((r) => nombre && r.indicador === nombre) || s.indicadores.find((r) => r.orden === o);
       const tj = s.tarjetas;
-      let h = `<div class="kpis">`
-        + card("Producción · semana", F.eur(tj.produccion), "", tendencia(ind(4)))
-        + card("Ingresado · semana", F.eur(tj.ingresado), "", tendencia(ind(1)))
-        + card("% Ocupación · semana", F.pct(tj.pctOcupacion), "", tendencia(ind(11)))
-        + card("% Fallos de cita · semana", F.pct(tj.pctFallos), "", tendencia(ind(15)))
-        + card("Pacientes nuevos · semana", F.num(tj.pacientesNuevos), "", tendencia(ind(16)), "wide")
+      const iProd = ind(4, "Producción"), iAce = ind(20, "% Aceptación (importe)"), iDesc = ind(3, "Descuadre de caja");
+      // Marcador: la barra llega hasta la media de 4 semanas que calcula Power BI (texto ya formateado).
+      const media = iProd ? leerTexto(iProd.media) : NaN, escala = 1.15;
+      const supera = !vacio(media) && !vacio(tj.produccion) && tj.produccion >= media;
+      let h = `<div class="hero"><h4><span>Producción · semana</span>${tendencia(iProd)}</h4><div class="big">${contador(tj.produccion, "eur")}</div>`;
+      if (!vacio(media) && media > 0) h += `<div class="track"><div class="fill" data-w="${Math.min(100, (tj.produccion / (media * escala)) * 100)}"></div><div class="mark" style="left:${100 / escala}%"></div></div>`
+        + `<div class="sub hrow"><span>Media 4 semanas: ${esc(iProd.media)}</span><span>${esc(iProd.varMedia)}</span></div>`;
+      if (supera) h += `<div class="win pop" style="--d:1.4s">¡Lo has logrado! Semana por encima de tu media.</div>`;
+      h += `</div>`;
+      // Objetivos: los mismos umbrales que ya usa el portal (80 %, 10 %, 65 %, 0 €).
+      const ace = iAce ? leerTexto(iAce.esta) / 100 : NaN, desc = iDesc ? leerTexto(iDesc.esta) : NaN;
+      const obj = [
+        { n: "% Ocupación", v: contador(tj.pctOcupacion, "pct"), o: "Objetivo 80 %", ok: tj.pctOcupacion >= 0.8, fr: tj.pctOcupacion / 0.8, hay: !vacio(tj.pctOcupacion) },
+        { n: "% Fallos de cita", v: contador(tj.pctFallos, "pct"), o: "Objetivo menos del 10 %", ok: tj.pctFallos < 0.1, fr: tj.pctFallos < 0.1 ? 1 : 0.1 / tj.pctFallos, hay: !vacio(tj.pctFallos) },
+        { n: "% Aceptación (importe)", v: esc(iAce?.esta), o: "Objetivo más del 65 %", ok: ace > 0.65, fr: ace / 0.65, hay: !vacio(ace) },
+        { n: "Descuadre de caja", v: esc(iDesc?.esta), o: "Objetivo 0 €", ok: Math.abs(desc) < 0.01, fr: Math.abs(desc) < 0.01 ? 1 : 0.9, hay: !vacio(desc) },
+      ].filter((x) => x.hay);
+      if (obj.length) h += `<div class="sec">Objetivos de la semana</div><div class="rings">${obj.map(anillo).join("")}</div>`;
+      h += `<div class="kpis">`
+        + card("Ingresado · semana", contador(tj.ingresado, "eur"), "", tendencia(ind(1, "Ingresado")))
+        + card("Pacientes nuevos · semana", contador(tj.pacientesNuevos, "num"), "", tendencia(ind(16, "Pacientes nuevos")))
         + `</div><div class="sec">Indicadores TIMÓN de la semana</div>`;
+      premio = supera ? "<b>¡Lo has logrado!</b> Producción por encima de tu media de 4 semanas."
+        : obj.some((x) => x.ok) ? `<b>¡Bien!</b> ${obj.filter((x) => x.ok).length} de ${obj.length} objetivos cumplidos esta semana.` : null;
       let mando = null;
       for (const r of s.indicadores) {
         if (r.mando !== mando) { if (mando !== null) h += `</div>`; h += `<div class="rows"><div class="row head"><span class="n">${esc(r.mando)}</span><span></span></div>`; mando = r.mando; }
         h += `<div class="row"><span class="n">${esc(r.indicador)}</span><span class="v">${esc(r.esta)}</span>
-          <span class="c">Sem. ant. ${esc(r.anterior)} (${esc(r.varAnterior)}) · Media 4 sem. ${esc(r.media)} (${esc(r.varMedia)})</span>${tendencia(r).replace('class="trend"', 'class="trend tr"')}</div>`;
+          <span class="c">Sem. ant. ${esc(r.anterior)} (${esc(r.varAnterior)}) · Media 4 sem. ${esc(r.media)} (${esc(r.varMedia)})</span>${tendencia(r).replace('class="trend"', 'class="trend tr pop" style="--d:' + (0.6 + (r.orden || 0) * 0.05).toFixed(2) + 's"')}</div>`;
       }
       if (mando !== null) h += `</div>`;
       const u = s.ultimas12 || [];
@@ -167,9 +231,11 @@
     $("next").disabled = idx <= 0;
     $("fresh").textContent = p.per === "semana" && actual ? actual.texto : foto.fechaDatos?.texto || "";
     document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.s === scr)));
+    premio = null;
     try { body.innerHTML = actual ? p.f(actual) : `<div class="card">No hay datos para este periodo.</div>`; }
     catch (e) { console.error(e); body.innerHTML = `<div class="card">Esta hoja no se ha podido mostrar. Avisa a Daniel.</div>`; }
     window.scrollTo(0, 0);
+    arrancar();
   }
 
   document.querySelector(".tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { scr = b.dataset.s; render(); } });
